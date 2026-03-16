@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>City Score</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<style>
+body{font-family:Arial;background:linear-gradient(135deg,#4f7cff,#7aa6ff);margin:0;padding:40px;}
+.dark{background:#121212;color:white;}
+.container{max-width:1200px;margin:auto;}
+.header{display:flex;justify-content:space-between;align-items:center;color:white;margin-bottom:25px;}
+.title{font-size:42px;font-weight:800;}
+.logo{font-size:36px;}
+.darkToggle{padding:6px 10px;border:none;border-radius:6px;cursor:pointer;}
+.card{background:white;border-radius:12px;padding:25px;box-shadow:0 10px 25px rgba(0,0,0,0.15);margin-bottom:25px;}
+.dark .card{background:#1e1e1e;}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px;}
+input, select{padding:10px;border:1px solid #ddd;border-radius:6px;}
+button{margin-top:10px;padding:10px;background:#4f7cff;color:white;border:none;border-radius:6px;cursor:pointer;}
+table{width:100%;border-collapse:collapse;}
+th,td{padding:10px;border-bottom:1px solid #eee;text-align:center;}
+th{background:#f5f7ff;}
+.good{color:green;font-weight:bold;}
+.mid{color:#c98a00;font-weight:bold;}
+.bad{color:red;font-weight:bold;}
+.delete{background:red;color:white;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;}
+#map{height:400px;margin-top:20px;border-radius:10px;}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="header">
+<div class="logo">🏙</div>
+<div class="title">City Score</div>
+<button onclick="toggleDark()" class="darkToggle">🌙</button>
+</div>
+
+<div class="card">
+<input id="city" placeholder="City Name">
+<select id="region">
+<option value="Northeast">Northeast</option>
+<option value="Midwest">Midwest</option>
+<option value="South">South</option>
+<option value="West">West</option>
+</select>
+<div class="grid">
+<input id="walk" placeholder="Walkability (1-10)">
+<input id="transit" placeholder="Transit (1-10)">
+<input id="afford" placeholder="Affordability (1-10)">
+<input id="jobs" placeholder="Jobs (1-10)">
+<input id="safety" placeholder="Safety (1-10)">
+<input id="climate" placeholder="Climate (1-10)">
+<input id="parks" placeholder="Parks (1-10)">
+<input id="culture" placeholder="Culture (1-10)">
+<input id="mobility" placeholder="Mobility (1-10)">
+<input id="edu" placeholder="Education (1-10)">
+</div>
+<button onclick="addCity()">Add City</button>
+</div>
+
+<div class="card">
+<button onclick="resetScores()" style="background:#f39c12;">♻️ Reset Scores</button>
+</div>
+
+<div class="card">
+<h3>🏆 National Leaderboard</h3>
+<table id="table">
+<thead>
+<tr><th>Rank</th><th>City</th><th>Region</th><th>Total Score</th><th>Delete</th></tr>
+</thead>
+<tbody></tbody>
+</table>
+</div>
+
+<div class="card">
+<h3>🌎 Regional Rankings</h3>
+<div id="regional"></div>
+</div>
+
+<div class="card">
+<h3>📊 Score Comparison</h3>
+<canvas id="chart"></canvas>
+</div>
+
+<div class="card">
+<h3>📊 Category Breakdown</h3>
+<canvas id="radar"></canvas>
+</div>
+
+<div class="card">
+<h3>🗺 City Map</h3>
+<div id="map"></div>
+</div>
+
+<script>
+let cities=[], originalCities=[];
+let chart, radar;
+let map = L.map('map').setView([39.5, -98.5], 4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+
+function toggleDark(){document.body.classList.toggle("dark");}
+
+// Top 100 cities
+const top100Cities=[ /* same top100Cities array as before */ ];
+
+function assignInitialScores(city,index){
+  const walk = Math.max(1,Math.min(10,10-(index/10)));
+  const transit = Math.max(1,Math.min(10,10-(index/10)));
+  const afford = (city.region=="West")?5:(city.region=="Northeast")?4:(city.region=="South")?6:5;
+  const jobs = 5 + Math.random()*2-1;
+  const safety = 5 + Math.random()*2-1;
+  const climate = 5 + Math.random()*2-1;
+  const parks = 5 + Math.random()*2-1;
+  const culture = 5 + Math.random()*2-1;
+  const mobility = 5 + Math.random()*2-1;
+  const edu = 5 + Math.random()*2-1;
+  const scores=[walk,transit,afford,jobs,safety,climate,parks,culture,mobility,edu];
+  const total = scores.reduce((a,b)=>a+b,0);
+  return {...city,scores,total};
+}
+
+// Initialize cities
+originalCities = top100Cities.map((c,i)=>assignInitialScores(c,i));
+cities = JSON.parse(localStorage.getItem("cities")) || JSON.parse(JSON.stringify(originalCities));
+localStorage.setItem("cities",JSON.stringify(cities));
+
+let markers=[];
+async function getCoords(city){
+  let url=`https://nominatim.openstreetmap.org/search?format=json&q=${city}`;
+  let res=await fetch(url); let data=await res.json();
+  if(data.length>0){return {lat:data[0].lat,lon:data[0].lon};}
+  return null;
+}
+
+async function addCity(){
+  let name=city.value, region=region.value;
+  let scores=[
+    Number(walk.value),Number(transit.value),Number(afford.value),Number(jobs.value),
+    Number(safety.value),Number(climate.value),Number(parks.value),
+    Number(culture.value),Number(mobility.value),Number(edu.value)
+  ];
+  let total=scores.reduce((a,b)=>a+b,0);
+  let coords=await getCoords(name);
+  if(coords){let marker=L.marker([coords.lat,coords.lon]).addTo(map);marker.bindPopup("<b>"+name+"</b><br>Score: "+total);markers.push(marker);}
+  cities.push({name,region,total,scores});
+  save();render();updateRadar(scores);
+}
+
+function save(){localStorage.setItem("cities",JSON.stringify(cities));}
+function deleteCity(i){cities.splice(i,1);save();render();}
+
+// Reset function
+function resetScores(){
+  cities = JSON.parse(JSON.stringify(originalCities));
+  save();
+  render();
+  alert("Scores reset to initial top 100 cities!");
+}
+
+function render(){
+  cities.sort((a,b)=>b.total-a.total);
+  let tbody=document.querySelector("#table tbody");tbody.innerHTML="";
+  cities.forEach((c,i)=>{
+    let tier="mid";if(c.total>=80) tier="good";if(c.total<60) tier="bad";
+    let row=`<tr><td>${i+1}</td><td>${c.name}</td><td>${c.region}</td><td class="${tier}">${c.total.toFixed(1)}</td><td><button class="delete" onclick="deleteCity(${i})">X</button></td></tr>`;
+    tbody.innerHTML+=row;
+  });
+  updateChart();updateRegional();
+}
+
+function updateRegional(){
+  let regions=["Northeast","Midwest","South","West"];
+  let html="";
+  regions.forEach(r=>{
+    let list=cities.filter(c=>c.region==r).sort((a,b)=>b.total-a.total);
+    if(list.length>0){html+="<h4>"+r+"</h4><ol>";
+      list.slice(0,5).forEach(c=>{html+="<li>"+c.name+" ("+c.total.toFixed(1)+")</li>";});
+      html+="</ol>";
+    }
+  });
+  document.getElementById("regional").innerHTML=html;
+}
+
+function updateChart(){
+  let labels=cities.map(c=>c.name),data=cities.map(c=>c.total);
+  if(chart) chart.destroy();
+  chart=new Chart(document.getElementById("chart"),{
+    type:"bar",
+    data:{labels,datasets:[{data, backgroundColor:"#4f7cff"}]},
+    options:{plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true,max:100}}}
+  });
+}
+
+function updateRadar(scores){
+  let labels=["Walkability","Transit","Affordability","Jobs","Safety","Climate","Parks","Culture","Mobility","Education"];
+  if(radar) radar.destroy();
+  radar=new Chart(document.getElementById("radar"),{
+    type:"radar",
+    data:{labels,datasets:[{data:scores,backgroundColor:"rgba(79,124,255,0.2)",borderColor:"#4f7cff"}]},
+    options:{scales:{r:{beginAtZero:true,max:10}}}
+  });
+}
+
+render();
+</script>
+</body>
+</html>
